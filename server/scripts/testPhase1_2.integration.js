@@ -1,11 +1,12 @@
 "use strict"
 
-/* Run only against a disposable replica-set database named studynotion_test*. */
+/* Run only against a disposable replica-set database. */
 require("dotenv").config({ path: require("path").resolve(__dirname, "../.env") })
 const assert = require("assert")
 const mongoose = require("mongoose")
-// Prevent model auto-create/auto-index activity before the disposable database
-// has been validated. Required indexes are initialized explicitly afterward.
+// autoCreate and autoIndex are disabled inside setupTestDatabase before the
+// connection is opened.  Setting them here too guards against any module that
+// requires mongoose before we do.
 mongoose.set("autoCreate", false)
 mongoose.set("autoIndex", false)
 const User = require("../models/User")
@@ -20,14 +21,8 @@ const { splitIntervalByUtcDay } = require("../utils/activityDate")
 const { updateCourseProgress } = require("../controllers/courseProgress")
 const { updateLearningGoals } = require("../controllers/learningGoals")
 const sessionController = require("../controllers/learningSession")
+const { setupTestDatabase } = require("../utils/testDatabase")
 
-const uri = process.env.TEST_MONGODB_URL
-const productionUri = process.env.MONGODB_URL
-const TEST_NAME = /^studynotion_test(?:_[a-z0-9-]+)?$/i
-if (!uri) throw new Error("TEST_MONGODB_URL is required")
-if (uri === productionUri) throw new Error("Refusing to use production MONGODB_URL")
-
-let dbName
 let fixtures
 function id(value) { return value.toString() }
 function response() { return { statusCode: 200, body: null, status(code) { this.statusCode = code; return this }, json(body) { this.body = body; return this } } }
@@ -35,11 +30,11 @@ async function call(handler, userId, body = {}, params = {}) { const res = respo
 function expectStatus(res, status) { assert.equal(res.statusCode, status, JSON.stringify(res.body)); return res }
 
 async function initializeIndexes() {
- await Promise.all([
+  await Promise.all([
     LearningSession.createIndexes(),
     CourseProgress.createIndexes(),
-    UserActivity.createIndexes()
-])
+    UserActivity.createIndexes(),
+  ])
   const indexes = await mongoose.connection.db.collection("learningsessions").indexes()
   const active = indexes.find((index) => index.name === "one_active_session_per_user")
   assert(active && active.unique, "LearningSession active-session unique index is missing")
@@ -223,31 +218,15 @@ async function testRollbackAndUtilities() {
 }
 
 async function main() {
-  let connected = false
-  let cleanupAllowed = false
   let testError = null
+  let cleanup = null
   try {
-    const parsed = new URL(uri)
-    dbName = parsed.pathname.replace(/^\//, "")
-    if (!TEST_NAME.test(dbName) || dbName.toLowerCase() === "projectdb") throw new Error(`Unsafe test database name: ${dbName}`)
-
-    mongoose.set("autoCreate", false)
-    mongoose.set("autoIndex", false)
-    await mongoose.connect(uri)
-    connected = true
-
-    // Validate the actual connected database before any model operation.
-    assert.equal(mongoose.connection.db.databaseName, dbName)
-    assert.notEqual(mongoose.connection.db.databaseName.toLowerCase(), "projectdb")
-    const hello = await mongoose.connection.db.admin().command({ hello: 1 })
-    assert(hello.setName || hello.msg === "isdbgrid", "TEST_MONGODB_URL must use a replica set or mongos")
-    const collections = await mongoose.connection.db.listCollections({}, { nameOnly: true }).toArray()
-    const unrelated = collections.filter((c) => c.name !== "system.indexes")
-    if (unrelated.length) throw new Error(`Test database is not disposable; existing collections: ${unrelated.map((c) => c.name).join(", ")}`)
-
-    // No cleanup is permitted until all identity, topology, and disposability
-    // checks have passed.
-    cleanupAllowed = true
+    // setupTestDatabase: requires TEST_MONGODB_URL, generates a fresh collision-
+    // resistant db name, connects, validates identity and topology, rejects any
+    // pre-existing collections, inserts an ownership sentinel, and returns a
+    // cleanup() function that re-reads the sentinel then drops the database.
+    ;({ cleanup } = await setupTestDatabase())
+    // Safety checks passed: indexes and fixtures may now be created.
     await initializeIndexes()
     await createFixtures()
     await testSessions()
@@ -258,21 +237,14 @@ async function main() {
   } catch (error) {
     testError = error
   } finally {
-    try {
-      if (cleanupAllowed) {
-        assert(connected && mongoose.connection.readyState === 1)
-        assert.equal(mongoose.connection.db.databaseName, dbName)
-        await Promise.all([
-          LearningSession.deleteMany({}), UserActivity.deleteMany({}),
-          CourseProgress.deleteMany({}), Course.deleteMany({}),
-          Section.deleteMany({}), SubSection.deleteMany({}),
-          User.deleteMany({}), Profile.deleteMany({}),
-        ])
-      }
-    } catch (cleanupError) {
-      testError = testError || cleanupError
-    } finally {
-      if (connected) await mongoose.disconnect()
+    // cleanup() drops the owned database and disconnects.  It runs after both
+    // successful and failed tests.  If cleanup also fails, the original test
+    // error is preserved and cleanup logs its own error.
+    if (cleanup) {
+      await cleanup(testError)
+    } else {
+      // setupTestDatabase itself failed before returning cleanup; just disconnect.
+      if (mongoose.connection.readyState !== 0) await mongoose.disconnect()
     }
   }
   if (testError) {

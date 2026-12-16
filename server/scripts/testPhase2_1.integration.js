@@ -16,16 +16,7 @@ const Quiz = require("../models/Quiz")
 const QuizVersion = require("../models/QuizVersion")
 const QuizAttempt = require("../models/QuizAttempt")
 const QuizAttemptCounter = require("../models/QuizAttemptCounter")
-
-const uri = process.env.TEST_MONGODB_URL
-const productionUri = process.env.MONGODB_URL
-const SAFE_DB = /^studynotion_test(?:_[a-z0-9-]+)?$/i
-
-if (!uri) throw new Error("TEST_MONGODB_URL is required")
-if (uri === productionUri) throw new Error("Refusing to use production MONGODB_URL")
-
-let dbName
-let cleanupAllowed = false
+const { setupTestDatabase } = require("../utils/testDatabase")
 
 function getValidQuestion(overrides = {}) {
   return {
@@ -77,25 +68,6 @@ function getValidVersionData(quizId, instructorId, overrides = {}) {
 }
 
 async function runTests() {
-  const parsed = new URL(uri)
-  dbName = parsed.pathname.replace(/^\//, "")
-  if (!SAFE_DB.test(dbName) || dbName.toLowerCase() === "projectdb") {
-    throw new Error(`Unsafe test database name: ${dbName}`)
-  }
-
-  await mongoose.connect(uri)
-  assert.equal(mongoose.connection.db.databaseName, dbName)
-  const hello = await mongoose.connection.db.admin().command({ hello: 1 })
-  assert(hello.setName || hello.msg === "isdbgrid", "TEST_MONGODB_URL must use a replica set or mongos")
-
-  const collections = await mongoose.connection.db.listCollections({}, { nameOnly: true }).toArray()
-  const unrelated = collections.filter((item) => item.name !== "system.indexes")
-  if (unrelated.length) {
-    throw new Error(`Test database is not disposable; existing collections: ${unrelated.map((i) => i.name).join(", ")}`)
-  }
-
-  cleanupAllowed = true
-
   await Promise.all([
     Quiz.createIndexes(),
     QuizVersion.createIndexes(),
@@ -260,6 +232,7 @@ async function runTests() {
   assert(failedCounterValidation, "Should reject totalFinalizedAttempts exceeding consumed attempts")
 
   // 8. Expanded negative validation tests & edge cases
+
   // A. Invalid quiz association (COURSE with sectionId set)
   let failedAssociation = false
   try {
@@ -277,59 +250,52 @@ async function runTests() {
   assert(failedAssociation, "Should reject COURSE association with sectionId present")
 
   // B. Invalid True/False options (> 2 options)
-  // B. Invalid True/False options (> 2 options)
-let failedTf = false
-try {
-  const invalidVersionData = getValidVersionData(
-    quiz._id, instructor._id, {
-      versionNumber: 2,
-      questions: [
-        getValidQuestion(),
-        getValidTfQuestion({
-          options: [
-            { optionKey: "true", text: "True" },
-            { optionKey: "false", text: "False" },
-            { optionKey: "other", text: "Other" },
-          ],
-        }),
-      ],
-    }
-  )
-  await QuizVersion.create(invalidVersionData)
-} catch (err) {
-  if (err.name === "ValidationError") failedTf = true
-}
-assert(failedTf, "Should reject TRUE_FALSE with more than 2 options")
-
-  // C. Fractional marks
-  // C. Fractional marks
-let failedFractionalMarks = false
-try {
-  const invalidVersionData = getValidVersionData(
-    quiz._id, instructor._id, {
-      versionNumber: 3,
-      totalMarks: 7,
-      questions: [
-        getValidQuestion({ marks: 2.5 }),
-        getValidTfQuestion({ marks: 5 }),
-      ],
-    }
-  )
-
-  await QuizVersion.create(invalidVersionData)
-} catch (err) {
-  if (
-    err.name === "ValidationError" &&
-    err.errors?.["questions.0.marks"]
-  ) {
-    failedFractionalMarks = true
+  let failedTf = false
+  try {
+    const invalidVersionData = getValidVersionData(
+      quiz._id, instructor._id, {
+        versionNumber: 2,
+        questions: [
+          getValidQuestion(),
+          getValidTfQuestion({
+            options: [
+              { optionKey: "true", text: "True" },
+              { optionKey: "false", text: "False" },
+              { optionKey: "other", text: "Other" },
+            ],
+          }),
+        ],
+      }
+    )
+    await QuizVersion.create(invalidVersionData)
+  } catch (err) {
+    if (err.name === "ValidationError") failedTf = true
   }
-}
+  assert(failedTf, "Should reject TRUE_FALSE with more than 2 options")
 
-assert(
-  failedFractionalMarks,
-  "Should reject non-integer marks"
-)
+  // C. Fractional marks
+  let failedFractionalMarks = false
+  try {
+    const invalidVersionData = getValidVersionData(
+      quiz._id, instructor._id, {
+        versionNumber: 3,
+        totalMarks: 7,
+        questions: [
+          getValidQuestion({ marks: 2.5 }),
+          getValidTfQuestion({ marks: 5 }),
+        ],
+      }
+    )
+    await QuizVersion.create(invalidVersionData)
+  } catch (err) {
+    if (
+      err.name === "ValidationError" &&
+      err.errors?.["questions.0.marks"]
+    ) {
+      failedFractionalMarks = true
+    }
+  }
+  assert(failedFractionalMarks, "Should reject non-integer marks")
 
   // D. Duplicate version numbers
   let failedDuplicateVersion = false
@@ -458,46 +424,27 @@ assert(
 
   const reloadedAttempt = await QuizAttempt.findById(attempt._id)
   assert.equal(reloadedAttempt.quizVersionId.toString(), version._id.toString())
-
-  
 }
 
 async function main() {
-  let error = null
+  let testError = null
+  let cleanup = null
   try {
+    ;({ cleanup } = await setupTestDatabase())
     await runTests()
   } catch (err) {
-    error = err
+    testError = err
   } finally {
-    if (cleanupAllowed) {
-      await Promise.all([
-        QuizAttempt.deleteMany({}),
-        QuizAttemptCounter.deleteMany({}),
-        QuizVersion.collection.deleteMany({}),
-        Quiz.deleteMany({}),
-        Course.deleteMany({}),
-        Section.deleteMany({}),
-        SubSection.deleteMany({}),
-        User.deleteMany({}),
-        Profile.deleteMany({}),
-      ]).catch((cleanupErr) => {
-        console.error("Cleanup error:", cleanupErr)
-        process.exitCode = 1
-      })
-    }
-    if (mongoose.connection.readyState !== 0) {
-      await mongoose.disconnect()
+    if (cleanup) {
+      await cleanup(testError)
+    } else {
+      if (mongoose.connection.readyState !== 0) await mongoose.disconnect()
     }
   }
 
-  if (error) {
-    console.error("PHASE 2.1 INTEGRATION TESTS FAILED:", error)
+  if (testError) {
+    console.error("PHASE 2.1 INTEGRATION TESTS FAILED:", testError)
     process.exitCode = 1
-    return
-  }
-
-  if (process.exitCode && process.exitCode !== 0) {
-    console.error("Integration tests completed with errors.")
     return
   }
 

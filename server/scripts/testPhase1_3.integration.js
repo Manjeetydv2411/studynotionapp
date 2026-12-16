@@ -15,15 +15,8 @@ const CourseProgress = require("../models/CourseProgress")
 const UserActivity = require("../models/UserActivity")
 const analytics = require("../services/learningAnalytics")
 const helpers = require("../utils/learningAnalytics")
+const { setupTestDatabase } = require("../utils/testDatabase")
 
-const uri = process.env.TEST_MONGODB_URL
-const productionUri = process.env.MONGODB_URL
-const SAFE_DB = /^studynotion_test(?:_[a-z0-9-]+)?$/i
-if (!uri) throw new Error("TEST_MONGODB_URL is required")
-if (uri === productionUri) throw new Error("Refusing to use production MONGODB_URL")
-
-let dbName
-let cleanupAllowed = false
 let fixtures
 const id = (value) => String(value)
 const day = (value) => new Date(`${value}T00:00:00.000Z`)
@@ -81,7 +74,7 @@ async function testOverviewAndCourses() {
   const { student, emptyStudent, inactiveStudent, partial, complete, empty, legacy, modern } = fixtures
   const overview = await analytics.overview(student._id)
   const overviewFromString = await analytics.overview(String(student._id))
- assert.equal(overview.totalLearningSeconds, 2100)
+  assert.equal(overview.totalLearningSeconds, 2100)
   assert.equal(overviewFromString.totalLearningSeconds, overview.totalLearningSeconds)
   assert.equal(overview.totalEnrolledCourses, 3)
   assert.equal(overview.totalAvailableLectures, 5)
@@ -121,12 +114,12 @@ async function testActivityStreaksGoals() {
   assert(activity7.daily.some((row) => row.learningSeconds === 0))
   assert.equal((await analytics.activity(student._id, 30, referenceDate)).daily.length, 30)
   assert.equal((await analytics.activity(student._id, 90, referenceDate)).daily.length, 90)
- const streaks = await analytics.streaks(student._id, referenceDate)
+  const streaks = await analytics.streaks(student._id, referenceDate)
   assert.equal(streaks.currentStreakDays, 3)
   assert.equal(streaks.longestStreakDays, 3)
   assert.equal(streaks.lastActiveDate, "2026-12-16")
   assert.equal(streaks.totalActiveLearningDays, 6)
- const noStreak = await analytics.streaks(inactiveStudent._id, referenceDate)
+  const noStreak = await analytics.streaks(inactiveStudent._id, referenceDate)
   assert.deepEqual(noStreak, { currentStreakDays: 0, longestStreakDays: 0, lastActiveDate: null, totalActiveLearningDays: 0 })
   const goals = await analytics.goals(student._id, referenceDate)
   assert.equal(goals.daily.actualSeconds, 600)
@@ -141,7 +134,7 @@ async function testContinueAndRecent() {
   const { student, partial, complete, legacy, modern } = fixtures
   const filter = {
     userId: student._id,
-    courseId: partial._id
+    courseId: partial._id,
   }
 
   // Test 1: Resume an incomplete lecture
@@ -149,8 +142,8 @@ async function testContinueAndRecent() {
     $set: {
       completedVideos: [legacy._id],
       lastAccessedLecture: modern._id,
-      lastPlaybackPositionSeconds: 19
-    }
+      lastPlaybackPositionSeconds: 19,
+    },
   })
 
   const list = await analytics.continueLearning(student._id, 10)
@@ -160,15 +153,15 @@ async function testContinueAndRecent() {
   assert.equal(list[0].savedPlaybackPositionSeconds, 19)
   assert(list[0].lastAccessedLecture.sectionId)
   assert(list[0].nextIncompleteLecture?.sectionId)
-  assert.equal(list.some(item => id(item.courseId) === id(complete._id)), false)
+  assert.equal(list.some((item) => id(item.courseId) === id(complete._id)), false)
 
   // Test 2: Last accessed lecture is completed
   await CourseProgress.updateOne(filter, {
     $set: {
       completedVideos: [legacy._id],
       lastAccessedLecture: legacy._id,
-      lastPlaybackPositionSeconds: 19
-    }
+      lastPlaybackPositionSeconds: 19,
+    },
   })
 
   const completedLast = await analytics.continueLearning(student._id, 10)
@@ -179,8 +172,8 @@ async function testContinueAndRecent() {
   await CourseProgress.updateOne(filter, {
     $set: {
       lastAccessedLecture: new mongoose.Types.ObjectId(),
-      lastPlaybackPositionSeconds: 99
-    }
+      lastPlaybackPositionSeconds: 99,
+    },
   })
 
   const deletedLast = await analytics.continueLearning(student._id, 10)
@@ -192,34 +185,36 @@ async function testContinueAndRecent() {
   assert(recent.recentCourses.length >= 2)
   assert(recent.dailyActivity.length > 0)
 }
+
 async function main() {
-  let connected = false
-  let error = null
+  let testError = null
+  let cleanup = null
   try {
-    const parsed = new URL(uri)
-    dbName = parsed.pathname.replace(/^\//, "")
-    if (!SAFE_DB.test(dbName) || dbName.toLowerCase() === "projectdb") throw new Error(`Unsafe test database name: ${dbName}`)
-    await mongoose.connect(uri)
-    connected = true
-    assert.equal(mongoose.connection.db.databaseName, dbName)
-    assert.notEqual(dbName.toLowerCase(), "projectdb")
-    const hello = await mongoose.connection.db.admin().command({ hello: 1 })
-    assert(hello.setName || hello.msg === "isdbgrid", "TEST_MONGODB_URL must use a replica set or mongos")
-    const collections = await mongoose.connection.db.listCollections({}, { nameOnly: true }).toArray()
-    const unrelated = collections.filter((item) => item.name !== "system.indexes")
-    if (unrelated.length) throw new Error(`Test database is not disposable; existing collections: ${unrelated.map((item) => item.name).join(", ")}`)
-    cleanupAllowed = true
-    await Promise.all([Profile.createIndexes(), User.createIndexes(), Course.createIndexes(), Section.createIndexes(), SubSection.createIndexes(), CourseProgress.createIndexes(), UserActivity.createIndexes()])
+    ;({ cleanup } = await setupTestDatabase())
+    await Promise.all([
+      Profile.createIndexes(), User.createIndexes(), Course.createIndexes(),
+      Section.createIndexes(), SubSection.createIndexes(),
+      CourseProgress.createIndexes(), UserActivity.createIndexes(),
+    ])
     await createFixtures()
     await testHelpers()
     await testOverviewAndCourses()
     await testActivityStreaksGoals()
     await testContinueAndRecent()
-  } catch (caught) { error = caught } finally {
-    if (cleanupAllowed) await Promise.all([UserActivity.deleteMany({}), CourseProgress.deleteMany({}), Course.deleteMany({}), Section.deleteMany({}), SubSection.deleteMany({}), User.deleteMany({}), Profile.deleteMany({})])
-    if (connected) await mongoose.disconnect()
+  } catch (caught) {
+    testError = caught
+  } finally {
+    if (cleanup) {
+      await cleanup(testError)
+    } else {
+      if (mongoose.connection.readyState !== 0) await mongoose.disconnect()
+    }
   }
-  if (error) { console.error("PHASE 1.3 INTEGRATION TESTS FAILED:", error); process.exitCode = 1; return }
+  if (testError) {
+    console.error("PHASE 1.3 INTEGRATION TESTS FAILED:", testError)
+    process.exitCode = 1
+    return
+  }
   console.log("PHASE 1.3 INTEGRATION TESTS PASSED")
 }
 main()

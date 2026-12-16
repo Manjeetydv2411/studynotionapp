@@ -4,7 +4,9 @@
   "main": "index.js",
   "scripts": {
     "start": "node index.js",
-    "dev": "nodemon index.js"
+    "dev": "nodemon index.js",
+    "test:integration": "node scripts/testPhase1_2.integration.js && node scripts/testPhase1_3.integration.js && node scripts/testPhase2_1.integration.js",
+    "test": "npm run test:integration"
   },
   "keywords": [],
   "author": "",
