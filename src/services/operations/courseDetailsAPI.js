@@ -437,17 +437,10 @@ export const getFullDetailsOfCourse = async (courseId, token) => {
     const response = await apiConnector(
       "POST",
       GET_FULL_COURSE_DETAILS_AUTHENTICATED,
-      {
-        courseId,
-      },
+      { courseId },
       {
         Authorization: `Bearer ${token}`,
       }
-    )
-
-    console.log(
-      "COURSE_FULL_DETAILS_API API RESPONSE............",
-      response
     )
 
     if (!response.data.success) {
@@ -455,16 +448,20 @@ export const getFullDetailsOfCourse = async (courseId, token) => {
     }
 
     result = response?.data?.data
-  } catch (error) {
-    console.log(
-      "COURSE_FULL_DETAILS_API API ERROR............",
-      error
-    )
 
-    result = error.response.data
+  } catch (error) {
+    const message =
+      error.response?.data?.message ||
+      error.message ||
+      "Unable to load course"
+
+    console.error("COURSE DETAILS ERROR:", message)
+    toast.error(message)
+
+  } finally {
+    toast.dismiss(toastId)
   }
 
-  toast.dismiss(toastId)
   return result
 }
 

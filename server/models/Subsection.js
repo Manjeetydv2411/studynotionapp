@@ -2,9 +2,12 @@ const mongoose=require("mongoose");
 
 const SubSectionSchema= new mongoose.Schema({
 
+    // `tiltle` is retained for compatibility with existing documents.
+    title:{
+        type:String,
+       },
     tiltle:{
         type:String,
-
        },
 
        timeDuration:{

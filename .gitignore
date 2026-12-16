@@ -30,3 +30,14 @@ yarn-error.log*
 
 # Uploads
 server/uploads/
+# Dependencies
+node_modules/
+
+# Environment variables
+.env
+.env.*
+!.env.example
+
+# Production build
+build/
+dist/

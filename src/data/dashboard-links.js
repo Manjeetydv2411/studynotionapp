@@ -49,6 +49,13 @@ export const sidebarLinks = [
     type: ACCOUNT_TYPE.STUDENT,
     icon: "VscHistory",
   },
+  {
+    id: 10,
+    name: "Learning Analytics",
+    path: "/dashboard/learning-analytics",
+    type: ACCOUNT_TYPE.STUDENT,
+    icon: "VscGraph",
+  },
 
   // Admin
   {

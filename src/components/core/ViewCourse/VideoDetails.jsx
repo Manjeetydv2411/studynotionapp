@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { useDispatch, useSelector } from "react-redux"
 import { useNavigate, useParams } from "react-router-dom"
 
@@ -7,6 +7,8 @@ import { useLocation } from "react-router-dom"
 import { BigPlayButton, Player } from "video-react"
 
 import { markLectureAsComplete } from "../../../services/operations/courseDetailsAPI"
+import { apiConnector } from "../../../services/apiconnector"
+import { courseEndpoints } from "../../../services/apis"
 import { updateCompletedLectures } from "../../../Slices/viewCourseSlice"
 import IconBtn from "../../Common/IconBtn"
 
@@ -24,9 +26,103 @@ const VideoDetails = () => {
   const [previewSource, setPreviewSource] = useState("")
   const [videoEnded, setVideoEnded] = useState(false)
   const [loading, setLoading] = useState(false)
+  const visibilityRef = useRef(true)
+  const playbackRef = useRef({ playing: false, buffering: false, seeking: false })
+  const restoredPositionRef = useRef(false)
+  const sessionRef = useRef({ id: null, sequence: 0, heartbeat: null, starting: false })
+
+  const sessionApi = useCallback(async (method, url, body = {}) => {
+    const response = await apiConnector(method, url, body, { Authorization: `Bearer ${token}` })
+    return response.data
+  }, [token])
+
+  const getCurrentTime = useCallback(() => {
+    const currentTime = playerRef.current?.getState?.()?.player?.currentTime
+    return Number.isFinite(currentTime) && currentTime >= 0 ? Math.floor(currentTime) : null
+  }, [])
+
+  const stopHeartbeat = useCallback(() => {
+    if (sessionRef.current.heartbeat) clearInterval(sessionRef.current.heartbeat)
+    sessionRef.current.heartbeat = null
+  }, [])
+
+  const endLearningSession = useCallback(async () => {
+    const session = sessionRef.current
+    if (!session.id) return
+    stopHeartbeat()
+    try {
+      const currentTime = getCurrentTime()
+      await sessionApi("POST", courseEndpoints.LEARNING_SESSION_END_API, {
+        sessionId: session.id,
+        clientSequence: ++session.sequence,
+        ...(currentTime !== null ? { playbackPositionSeconds: currentTime } : {}),
+      })
+    } catch (error) {
+      console.warn("Unable to end learning session", error)
+    }
+    session.id = null
+  }, [getCurrentTime, sessionApi, stopHeartbeat])
+
+  const startLearningSession = useCallback(async () => {
+    if (!token || !courseId || !subSectionId || sessionRef.current.starting) return
+    if (sessionRef.current.id) {
+      try {
+        await sessionApi("POST", courseEndpoints.LEARNING_SESSION_RESUME_API, {
+          sessionId: sessionRef.current.id,
+          clientSequence: ++sessionRef.current.sequence,
+          playbackPositionSeconds: getCurrentTime(),
+        })
+        stopHeartbeat()
+        const heartbeat = async () => {
+          if (!sessionRef.current.id) return
+          const currentTime = Math.floor(playerRef.current?.getState?.()?.player?.currentTime || 0)
+          await sessionApi("POST", courseEndpoints.LEARNING_SESSION_HEARTBEAT_API, {
+            sessionId: sessionRef.current.id,
+            clientSequence: ++sessionRef.current.sequence,
+            playbackPositionSeconds: currentTime,
+            isPlaying: visibilityRef.current && playbackRef.current.playing && !playbackRef.current.buffering && !playbackRef.current.seeking,
+          })
+        }
+        sessionRef.current.heartbeat = setInterval(heartbeat, 20000)
+      } catch (error) { console.warn("Unable to resume learning session", error) }
+      return
+    }
+    try {
+      const result = await sessionApi("POST", courseEndpoints.LEARNING_SESSION_START_API, {
+        courseId,
+        subsectionId: subSectionId,
+        playbackPositionSeconds: getCurrentTime(),
+      })
+      sessionRef.current.id = result.data.sessionId
+      sessionRef.current.sequence = 0
+      const heartbeat = async () => {
+        if (!sessionRef.current.id) return
+        const currentTime = Math.floor(playerRef.current?.getState?.()?.player?.currentTime || 0)
+        await sessionApi("POST", courseEndpoints.LEARNING_SESSION_HEARTBEAT_API, {
+          sessionId: sessionRef.current.id,
+          clientSequence: ++sessionRef.current.sequence,
+          playbackPositionSeconds: currentTime,
+          isPlaying: visibilityRef.current && playbackRef.current.playing && !playbackRef.current.buffering && !playbackRef.current.seeking,
+        })
+      }
+      sessionRef.current.heartbeat = setInterval(heartbeat, 20000)
+    } catch (error) {
+      console.warn("Unable to start learning session", error)
+    }
+  }, [courseId, getCurrentTime, sessionApi, stopHeartbeat, subSectionId, token])
 
   useEffect(() => {
-    ;(async () => {
+    const onVisibilityChange = () => { visibilityRef.current = document.visibilityState === "visible" }
+    document.addEventListener("visibilitychange", onVisibilityChange)
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibilityChange)
+      void endLearningSession()
+    }
+  }, [endLearningSession])
+
+  useEffect(() => {
+    restoredPositionRef.current = false
+    void (async () => {
       if (!courseSectionData.length) return
       if (!courseId && !sectionId && !subSectionId) {
         navigate(`/dashboard/enrolled-courses`)
@@ -40,12 +136,12 @@ const VideoDetails = () => {
           (data) => data._id === subSectionId
         )
         // console.log("filteredVideoData", filteredVideoData)
-        setVideoData(filteredVideoData[0])
+        setVideoData(filteredVideoData?.[0] || null)
         setPreviewSource(courseEntireData.thumbnail)
         setVideoEnded(false)
       }
     })()
-  }, [courseSectionData, courseEntireData, location.pathname])
+  }, [courseId, courseEntireData, courseSectionData, location.pathname, navigate, sectionId, subSectionId])
 
   // check if the lecture is the first video of the course
   const isFirstVideo = () => {
@@ -181,7 +277,44 @@ const VideoDetails = () => {
           ref={playerRef}
           aspectRatio="16:9"
           playsInline
-          onEnded={() => setVideoEnded(true)}
+          onPlay={() => {
+            playbackRef.current.playing = true
+            playbackRef.current.buffering = false
+            playbackRef.current.seeking = false
+            void startLearningSession()
+          }}
+          onCanPlay={() => { playbackRef.current.buffering = false }}
+          onWaiting={() => { playbackRef.current.buffering = true }}
+          onSeeking={() => { playbackRef.current.seeking = true }}
+          onSeeked={() => { playbackRef.current.seeking = false }}
+          onPause={async () => {
+            playbackRef.current.playing = false
+            const session = sessionRef.current
+            if (!session.id) return
+            clearInterval(session.heartbeat)
+            session.heartbeat = null
+            try {
+              await sessionApi("POST", courseEndpoints.LEARNING_SESSION_PAUSE_API, {
+                sessionId: session.id,
+                clientSequence: ++session.sequence,
+                playbackPositionSeconds: getCurrentTime(),
+              })
+            } catch (error) { console.warn("Unable to pause learning session", error) }
+          }}
+          onLoadedMetadata={async () => {
+            if (restoredPositionRef.current || !token || !courseId) return
+            try {
+              const response = await sessionApi("GET", `${courseEndpoints.LEARNING_SESSION_RESUME_INFO_API}/${courseId}`)
+              const resume = response?.data
+              const duration = playerRef.current?.getState?.()?.player?.duration
+              const saved = Number(resume?.lastPlaybackPositionSeconds)
+              if (resume?.lastAccessedLecture === subSectionId && Number.isFinite(saved) && saved > 0 && (!Number.isFinite(duration) || saved < duration)) {
+                playerRef.current?.seek(saved)
+              }
+            } catch (error) { console.warn("Unable to restore playback position", error) }
+            restoredPositionRef.current = true
+          }}
+          onEnded={async () => { playbackRef.current.playing = false; await endLearningSession(); setVideoEnded(true) }}
           src={videoData?.videoUrl}
         >
           <BigPlayButton position="center" />
@@ -239,7 +372,7 @@ const VideoDetails = () => {
         </Player>
       )}
 
-      <h1 className="mt-4 text-3xl font-semibold">{videoData?.title}</h1>
+      <h1 className="mt-4 text-3xl font-semibold">{videoData?.title || videoData?.tiltle}</h1>
       <p className="pt-2 pb-6">{videoData?.description}</p>
     </div>
   )

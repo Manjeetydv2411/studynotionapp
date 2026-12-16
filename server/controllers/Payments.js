@@ -165,22 +165,48 @@ const enrollStudents = async (courses, userId, res) => {
       }
       console.log("Updated course: ", enrolledCourse)
 
-      const courseProgress = await CourseProgress.create({
-        courseID: courseId,
-        userId: userId,
-        completedVideos: [],
-      })
-      // Find the student and add the course to their list of enrolled courses
+      // Atomic upsert: creates the progress document only if one does not already
+      // exist for this (userId, courseId) pair. $setOnInsert never overwrites
+      // completedVideos or totalTimeSpent on an existing document.
+      let courseProgress
+      try {
+        courseProgress = await CourseProgress.findOneAndUpdate(
+          { courseId: courseId, userId: userId },
+          {
+            $setOnInsert: {
+              courseId: courseId,
+              userId: userId,
+              completedVideos: [],
+              totalTimeSpent: 0,
+            },
+          },
+          { upsert: true, new: true, setDefaultsOnInsert: true }
+        )
+      } catch (dupErr) {
+        // E11000 duplicate-key: a concurrent request already created the document.
+        // Fetch the existing one so the User update below still runs correctly.
+        if (dupErr.code === 11000) {
+          courseProgress = await CourseProgress.findOne({
+            courseId: courseId,
+            userId: userId,
+          })
+        } else {
+          throw dupErr
+        }
+      }
+
+      // Find the student and add the course to their list of enrolled courses.
+      // $addToSet on both arrays prevents duplicates even on retry.
       const enrolledStudent = await User.findByIdAndUpdate(
         userId,
         {
-          $push: {
+          $addToSet: {
             courses: courseId,
             courseProgress: courseProgress._id,
           },
         },
         { new: true }
-      )
+      );
 
       console.log("Enrolled student: ", enrolledStudent)
       // Send an email notification to the enrolled student

@@ -1,5 +1,7 @@
-const dotenv = require("dotenv");
-dotenv.config();
+const path = require("path");
+require("dotenv").config({
+    path: path.resolve(__dirname, "../.env")
+});
 
 
 const express = require("express");
@@ -32,8 +34,11 @@ app.use(cookieParser());
  
 app.use(
 	cors({
-		origin:"http://localhost:3000",
-		credentials:true,
+		origin: [
+			"http://localhost:3000",
+			process.env.FRONTEND_URL,
+		].filter(Boolean),
+		credentials: true,
 	})
 )
 

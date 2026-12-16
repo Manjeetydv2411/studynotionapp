@@ -14,6 +14,8 @@ export const profileEndpoints = {
   GET_USER_DETAILS_API: BASE_URL + "/profile/getUserDetails",
   GET_USER_ENROLLED_COURSES_API: BASE_URL + "/profile/getEnrolledCourses",
   GET_INSTRUCTOR_DATA_API: BASE_URL + "/profile/instructorDashboard",
+  GET_LEARNING_GOALS_API: BASE_URL + "/profile/learning-goals",
+  UPDATE_LEARNING_GOALS_API: BASE_URL + "/profile/learning-goals",
 }
 
 // STUDENTS ENDPOINTS
@@ -41,6 +43,13 @@ export const courseEndpoints = {
   GET_FULL_COURSE_DETAILS_AUTHENTICATED:
     BASE_URL + "/course/getFullCourseDetails",
   LECTURE_COMPLETION_API: BASE_URL + "/course/updateCourseProgress",
+  LEARNING_SESSION_START_API: BASE_URL + "/course/learning-session/start",
+  LEARNING_SESSION_HEARTBEAT_API: BASE_URL + "/course/learning-session/heartbeat",
+  LEARNING_SESSION_PAUSE_API: BASE_URL + "/course/learning-session/pause",
+  LEARNING_SESSION_RESUME_API: BASE_URL + "/course/learning-session/resume",
+  LEARNING_SESSION_END_API: BASE_URL + "/course/learning-session/end",
+  LEARNING_SESSION_POSITION_API: BASE_URL + "/course/learning-session/position",
+  LEARNING_SESSION_RESUME_INFO_API: BASE_URL + "/course/learning-session/resume",
   CREATE_RATING_API: BASE_URL + "/course/createRating",
 }
 
@@ -70,4 +79,16 @@ export const settingsEndpoints = {
   UPDATE_PROFILE_API: BASE_URL + "/profile/updateProfile",
   CHANGE_PASSWORD_API: BASE_URL + "/auth/changepassword",
   DELETE_PROFILE_API: BASE_URL + "/profile/deleteProfile",
+}
+
+// ANALYTICS ENDPOINTS
+export const analyticsEndpoints = {
+  GET_OVERVIEW_API: BASE_URL + "/profile/learning-analytics/overview",
+  GET_ACTIVITY_API: BASE_URL + "/profile/learning-analytics/activity",
+  GET_STREAKS_API: BASE_URL + "/profile/learning-analytics/streaks",
+  GET_GOALS_API: BASE_URL + "/profile/learning-analytics/goals",
+  UPDATE_GOALS_API: BASE_URL + "/profile/learning-goals",
+  GET_COURSES_API: BASE_URL + "/profile/learning-analytics/courses",
+  GET_CONTINUE_API: BASE_URL + "/profile/learning-analytics/continue",
+  GET_RECENT_API: BASE_URL + "/profile/learning-analytics/recent",
 }

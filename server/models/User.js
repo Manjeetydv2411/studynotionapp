@@ -16,7 +16,7 @@ const userSchema= new mongoose.Schema({
         type:"string",
         required:"true",
         trim:"true",
-    
+
     },
     password:{
         type:"string",
@@ -31,20 +31,18 @@ const userSchema= new mongoose.Schema({
         required:true,
         ref:"Profile",
     },
-    courses:{
+    courses:[{
          type:mongoose.Schema.Types.ObjectId,
          ref:"Course",
-
-    },
+    }],
     image:{
         type:String,
         required:true,
     },
-    courseProgress:{
+    courseProgress:[{
          type:mongoose.Schema.Types.ObjectId,
          ref:"courseProgress",
-
-    }
+    }]
 })
 
 module.exports=mongoose.model("User",userSchema);

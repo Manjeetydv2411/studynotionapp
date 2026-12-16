@@ -18,6 +18,7 @@ import Contact from "./pages/Contact";
 import MyProfile from "./components/core/Dashboard/MyProfile";
 import Dashboard from "./pages/Dashboard";
 import PrivateRoute from "./components/core/Auth/PrivateRoute";
+import StudentRoute from "./components/core/Auth/StudentRoute";
 import Error from "./pages/Error";
 import Settings from "./components/core/Dashboard/Settings";
 
@@ -42,6 +43,8 @@ import AdminRoute from "./components/core/Auth/AdminRoute";
 import AdminDashboard from "./components/core/Dashboard/AdminDashboard/AdminDashboard";
 import Categories from "./components/core/Dashboard/AdminDashboard/Category";
 import AddCourses from "./components/core/Dashboard/AdminDashboard/AddCourse";
+
+import AnalyticsPage from "./components/core/Dashboard/Analytics/AnalyticsPage";
 
 function App() {
   const { user } = useSelector((state) => state.profile);
@@ -185,6 +188,15 @@ function App() {
 
 
           {/* ================= STUDENT ================= */}
+
+          <Route
+            path="dashboard/learning-analytics"
+            element={
+              <StudentRoute>
+                <AnalyticsPage />
+              </StudentRoute>
+            }
+          />
 
           {user?.accountType === ACCOUNT_TYPE.STUDENT && (
             <>

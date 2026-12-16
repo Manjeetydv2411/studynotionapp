@@ -117,7 +117,9 @@ export default function VideoDetailsSidebar({ setReviewModal }) {
                         checked={completedLectures.includes(topic?._id)}
                         onChange={() => {}}
                       />
-                      {topic.title}
+                      <span className="text-richblack-50">
+                        {topic?.title || topic?.tiltle || "Untitled Lecture"}
+                      </span>
                     </div>
                   ))}
                 </div>

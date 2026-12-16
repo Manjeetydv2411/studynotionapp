@@ -159,6 +159,13 @@ exports.editCourse = async (req, res) => {
       return res.status(404).json({ error: "Course not found" })
     }
 
+    if (course.instructor.toString() !== req.user.id) {
+      return res.status(403).json({
+        success: false,
+        message: "You are not authorized to edit this course",
+      })
+    }
+
     // If Thumbnail Image is found, update it
     if (req.files) {
       console.log("thumbnail update")
@@ -456,7 +463,7 @@ exports.getFullCourseDetails = async (req, res) => {
       .exec()
 
     let courseProgressCount = await CourseProgress.findOne({
-      courseID: courseId,
+      courseId: courseId,
       userId: userId,
     })
 
@@ -544,16 +551,43 @@ exports.deleteCourse = async (req, res) => {
       })
     }
 
-    // Unenroll students from the course
+    // Check if the user is the instructor of the course
+    if (course.instructor.toString() !== req.user.id) {
+      return res.status(403).json({
+        success: false,
+        message: "You are not authorized to perform this action",
+      })
+    }
+
+
+    // Unenroll students from the course and clean up progress references
     const studentsEnrolled = course.studentsEnrolled || []
 
+    // Collect the progress IDs for this course before deleting them so we can
+    // pull them from each student's courseProgress array
+    const progressDocs = await CourseProgress.find({ courseId: courseId }).select("_id userId")
+
+    // Build a map of userId -> progressId for efficient per-student cleanup
+    const progressByUser = {}
+    for (const doc of progressDocs) {
+      if (doc.userId) {
+        progressByUser[doc.userId.toString()] = doc._id
+      }
+    }
+
     for (const studentId of studentsEnrolled) {
+      const progressId = progressByUser[studentId.toString()]
       await User.findByIdAndUpdate(studentId, {
         $pull: {
           courses: courseId,
+          // Only pull the specific progress reference if we found one
+          ...(progressId ? { courseProgress: progressId } : {}),
         },
       })
     }
+
+    // Delete all CourseProgress documents for this course
+    await CourseProgress.deleteMany({ courseId: courseId })
 
     // Delete all sections and their sub-sections
     const courseSections = course.courseContent || []

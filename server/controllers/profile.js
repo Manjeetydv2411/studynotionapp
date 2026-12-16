@@ -277,7 +277,7 @@ exports.getEnrolledCourses = async (req, res) => {
       }
 
       let courseProgressCount = await CourseProgress.findOne({
-        courseID: userDetails.courses[i]._id,
+        courseId: userDetails.courses[i]._id,
         userId: userId,
       })
 
@@ -286,16 +286,18 @@ exports.getEnrolledCourses = async (req, res) => {
         courseProgressCount?.completedVideos?.length || 0
 
       if (SubsectionLength === 0) {
-        userDetails.courses[i].progressPercentage = 100
+        // A course with no lectures has no measurable progress
+        userDetails.courses[i].progressPercentage = 0
       } else {
         const multiplier = Math.pow(10, 2)
-
-        userDetails.courses[i].progressPercentage =
+        const raw =
           Math.round(
             (courseProgressCount / SubsectionLength) *
               100 *
               multiplier
           ) / multiplier
+        // Clamp to [0, 100] to guard against stale data anomalies
+        userDetails.courses[i].progressPercentage = Math.min(100, Math.max(0, raw))
       }
     }
 

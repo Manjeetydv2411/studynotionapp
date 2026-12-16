@@ -44,9 +44,16 @@ const {
   getAllRating,
 } = require("../controllers/RatingAndReviews")
 
+const { updateCourseProgress } = require("../controllers/courseProgress")
 const {
-  updateCourseProgress
-} = require("../controllers/courseProgress");
+  startSession,
+  heartbeat,
+  pauseSession,
+  resumeSession,
+  endSession,
+  updatePosition,
+  getResume,
+} = require("../controllers/learningSession")
 
 // Importing Middlewares
 const { auth, isInstructor, isStudent, isAdmin, isAdminOrInstructor } = require("../middlewares/auth")
@@ -85,9 +92,16 @@ router.post("/editCourse", auth, isInstructor, editCourse)
 // Get all Courses Under a Specific Instructor
 router.get("/getInstructorCourses", auth, isInstructor, getInstructorCourses)
 // Delete a Course
-router.delete("/deleteCourse", deleteCourse)
+router.delete("/deleteCourse", auth, isInstructor, deleteCourse)
 
-router.post("/updateCourseProgress", auth, isStudent, updateCourseProgress);
+router.post("/updateCourseProgress", auth, isStudent, updateCourseProgress)
+router.post("/learning-session/start", auth, isStudent, startSession)
+router.post("/learning-session/heartbeat", auth, isStudent, heartbeat)
+router.post("/learning-session/pause", auth, isStudent, pauseSession)
+router.post("/learning-session/resume", auth, isStudent, resumeSession)
+router.post("/learning-session/end", auth, isStudent, endSession)
+router.put("/learning-session/position", auth, isStudent, updatePosition)
+router.get("/learning-session/resume/:courseId", auth, isStudent, getResume)
 
 // ********************************************************************************************************
 //                                      Category routes (Only by Admin)
