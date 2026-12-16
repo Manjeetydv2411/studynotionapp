@@ -1,0 +1,112 @@
+name: Backend CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  backend-integration:
+    name: Backend integration tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      # Deliberately local-only: the test utility generates a fresh database name.
+      TEST_MONGODB_URL: mongodb://127.0.0.1:27017/ci_bootstrap?replicaSet=rs0
+      # Dummy value only to prove tests do not fall back to application MongoDB.
+      MONGODB_URL: mongodb://127.0.0.1:27017/projectDB
+      JWT_SECRET: ci-only-dummy-jwt-secret
+      FRONTEND_URL: http://localhost:3000
+      CLOUD_NAME: ci-dummy
+      API_KEY: ci-dummy
+      API_SECRET: ci-dummy
+      RAZORPAY_KEY: ci-dummy
+      RAZORPAY_SECRET: ci-dummy
+      MAIL_HOST: localhost
+      MAIL_USER: ci@example.invalid
+      MAIL_PASS: ci-dummy
+      FOLDER_NAME: ci-test
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+
+      - name: Install backend dependencies
+        working-directory: server
+        run: npm ci
+
+      - name: Start isolated MongoDB 8 replica set
+        run: |
+          docker run --detach --rm \
+            --name studynotion-ci-mongodb \
+            -p 127.0.0.1:27017:27017 \
+            mongo:8.0 \
+            --replSet rs0 --bind_ip_all
+
+      - name: Wait for MongoDB admin ping
+        shell: bash
+        run: |
+          set -euo pipefail
+          deadline=$((SECONDS + 120))
+          until docker exec studynotion-ci-mongodb mongosh --quiet --eval \
+            'db.getSiblingDB("admin").runCommand({ping: 1}).ok === 1' | grep -qx 'true'; do
+            if (( SECONDS >= deadline )); then
+              docker logs studynotion-ci-mongodb
+              echo "MongoDB did not respond to an admin ping within 120 seconds" >&2
+              exit 1
+            fi
+            sleep 2
+          done
+
+      - name: Initialize single-node replica set
+        id: mongo_init
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker exec studynotion-ci-mongodb mongosh --quiet --eval \
+            'try { const status = rs.status(); if (status.ok !== 1) { throw new Error("Existing replica set status is not healthy: " + JSON.stringify(status)); } } catch (error) { if (!/not yet initialized|no replset config has been received/i.test(error.message)) { throw error; } const result = rs.initiate({_id:"rs0", members:[{_id:0, host:"127.0.0.1:27017"}]}); if (result.ok !== 1) { throw new Error("Replica set initialization failed: " + JSON.stringify(result)); } }'
+          deadline=$((SECONDS + 120))
+          until docker exec studynotion-ci-mongodb mongosh --quiet --eval \
+            'try { const h=db.hello(); h.isWritablePrimary === true } catch (e) { false }' 2>/dev/null | grep -qx 'true'; do
+            if (( SECONDS >= deadline )); then
+              docker logs studynotion-ci-mongodb
+              echo "MongoDB did not become a writable primary within 120 seconds" >&2
+              exit 1
+            fi
+            sleep 2
+          done
+
+      - name: Run backend integration suites
+        working-directory: server
+        run: npm test
+
+      - name: Verify no temporary test databases remain
+        if: always() && steps.mongo_init.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          result="$(docker exec studynotion-ci-mongodb mongosh --quiet --eval \
+            'const result = db.getSiblingDB("admin").runCommand({listDatabases: 1}); if (result.ok !== 1) { throw new Error("listDatabases failed: " + JSON.stringify(result)); } print(JSON.stringify(result));')"
+          leftovers="$(printf '%s\n' "${result}" | node -e 'let input=""; process.stdin.on("data", chunk => input += chunk); process.stdin.on("end", () => { const result = JSON.parse(input); const names = result.databases.filter(database => /^studynotion_test_/.test(database.name)).map(database => database.name); process.stdout.write(names.join("\\n")); });')"
+          if [[ -n "${leftovers}" ]]; then
+            printf 'Unexpected temporary databases remain:\n%s\n' "${leftovers}" >&2
+            exit 1
+          fi
+
+      - name: Remove MongoDB container
+        if: always()
+        run: docker rm --force studynotion-ci-mongodb >/dev/null 2>&1 || true
