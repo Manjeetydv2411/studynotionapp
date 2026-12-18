@@ -1,6 +1,6 @@
 // Import necessary modules
 const Section = require("../models/Section")
-const SubSection = require("../models/SubSection")
+const SubSection = require("../models/Subsection")
 const { uploadImageToCloudinary } = require("../utils/imageUploader")
 
 // Create a new sub-section for a given section
@@ -107,6 +107,16 @@ exports.updateSubSection = async (req, res) => {
 exports.deleteSubSection = async (req, res) => {
   try {
     const { subSectionId, sectionId } = req.body
+
+    // Check if any quiz references this subsection
+    const Quiz = require("../models/Quiz")
+    const quizExists = await Quiz.exists({ subsectionId: subSectionId })
+    if (quizExists) {
+      return res.status(409).json({
+        success: false,
+        message: "Cannot delete lecture: associated quizzes exist",
+      })
+    }
     await Section.findByIdAndUpdate(
       { _id: sectionId },
       {

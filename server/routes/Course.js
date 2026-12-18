@@ -70,10 +70,6 @@ router.post("/addSection", auth, isInstructor, createSection)
 
 router.post("/updateSection", auth, isInstructor, updateSection)
 // Delete a Section
-console.log("auth:", typeof auth)
-console.log("isInstructor:", typeof isInstructor)
-console.log("updateSection:", typeof deleteSection)
-
 router.post("/deleteSection", auth, isInstructor, deleteSection)
 // Edit Sub Section
 router.post("/updateSubSection", auth, isInstructor, updateSubSection)

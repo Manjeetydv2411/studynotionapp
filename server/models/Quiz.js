@@ -99,6 +99,24 @@ const quizSchema = new mongoose.Schema(
     currentPublishedVersionId: { type: mongoose.Schema.Types.ObjectId, ref: "QuizVersion", default: null },
     publishedAt: { type: Date, default: null },
     archivedAt: { type: Date, default: null },
+    publishedDraftRevision: {
+      type: Number,
+      default: null,
+      min: 1,
+      validate: {
+        validator: (v) => v === null || Number.isInteger(v),
+        message: "publishedDraftRevision must be a positive integer or null"
+      }
+    },
+    draftRevision: {
+      type: Number,
+      default: 1,
+      min: 1,
+      validate: {
+        validator: Number.isInteger,
+        message: "draftRevision must be a positive integer"
+      }
+    },
   },
   { timestamps: true }
 )

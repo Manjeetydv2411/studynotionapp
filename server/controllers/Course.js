@@ -1,11 +1,13 @@
 const Course = require("../models/Course")
 const Category = require("../models/Category")
-const Section = require("../models/section")
+const Section = require("../models/Section")
 const SubSection = require("../models/Subsection")
 const User = require("../models/User")
 const { uploadImageToCloudinary } = require("../utils/imageUploader")
 const CourseProgress = require("../models/CourseProgress")
 const { convertSecondsToDuration } = require("../utils/secToDuration")
+const mongoose = require("mongoose")
+
 // Function to create a new course
 exports.createCourse = async (req, res) => {
   try {
@@ -59,7 +61,7 @@ exports.createCourse = async (req, res) => {
 }
 
 status = status.trim();
-   
+
   // Get the logged-in user
 const userDetails = await User.findById(userId)
 
@@ -253,136 +255,6 @@ exports.getAllCourses = async (req, res) => {
     })
   }
 }
-// Get One Single Course Details
-// exports.getCourseDetails = async (req, res) => {
-//   try {
-//     const { courseId } = req.body
-//     const courseDetails = await Course.findOne({
-//       _id: courseId,
-//     })
-//       .populate({
-//         path: "instructor",
-//         populate: {
-//           path: "additionalDetails",
-//         },
-//       })
-//       .populate("category")
-//       .populate("ratingAndReviews")
-//       .populate({
-//         path: "courseContent",
-//         populate: {
-//           path: "subSection",
-//         },
-//       })
-//       .exec()
-//     // console.log(
-//     //   "###################################### course details : ",
-//     //   courseDetails,
-//     //   courseId
-//     // );
-//     if (!courseDetails || !courseDetails.length) {
-//       return res.status(400).json({
-//         success: false,
-//         message: `Could not find course with id: ${courseId}`,
-//       })
-//     }
-
-//     if (courseDetails.status === "Draft") {
-//       return res.status(403).json({
-//         success: false,
-//         message: `Accessing a draft course is forbidden`,
-//       })
-//     }
-
-//     return res.status(200).json({
-//       success: true,
-//       data: courseDetails,
-//     })
-//   } catch (error) {
-//     return res.status(500).json({
-//       success: false,
-//       message: error.message,
-//     })
-//   }
-// }
-// exports.getCourseDetails = async (req, res) => {
-//   try {
-//     const { courseId } = req.body
-
-//     console.log("================================")
-//     console.log("GET COURSE DETAILS CALLED")
-//     console.log("COURSE ID:", courseId)
-//     console.log("================================")
-
-//     const courseDetails = await Course.findOne({
-//       _id: courseId,
-//     })
-//       .populate({
-//         path: "instructor",
-//         populate: {
-//           path: "additionalDetails",
-//         },
-//       })
-//       .populate("category")
-//       .populate("ratingAndReviews")
-//       .populate({
-//         path: "courseContent",
-//         populate: {
-//           path: "subSection",
-//           select: "-videoUrl",
-//         },
-//       })
-//       .exec()
-
-//        console.log("COURSE DETAILS FOUND:", !!courseDetails)
-
-//     if (!courseDetails) {
-//       return res.status(400).json({
-//         success: false,
-//         message: `Could not find course with id: ${courseId}`,
-//       })
-//     }
-
-//     // if (courseDetails.status === "Draft") {
-//     //   return res.status(403).json({
-//     //     success: false,
-//     //     message: `Accessing a draft course is forbidden`,
-//     //   });
-//     // }
-
-//     let totalDurationInSeconds = 0
-//     courseDetails.courseContent.forEach((content) => {
-//       content.subSection.forEach((subSection) => {
-//         const timeDurationInSeconds = parseInt(subSection.timeDuration)
-//         totalDurationInSeconds += timeDurationInSeconds
-//       })
-//     })
-
-//    console.log("TOTAL DURATION SECONDS:", totalDurationInSeconds)
-
-//     const totalDuration = convertSecondsToDuration(totalDurationInSeconds)
-
-//     console.log("TOTAL DURATION:", totalDuration)
-
-//     return res.status(200).json({
-//       success: true,
-//       data: {
-//         courseDetails,
-//         totalDuration,
-//       },
-//     })
-//   } catch (error) {
-//     return res.status(500).json({
-//       success: false,
-//       message: error.message,
-//     })
-//   }
-// }
-
-
-
-
-///chatgpt 
 
 exports.getCourseDetails = async (req, res) => {
   try {
@@ -476,13 +348,6 @@ exports.getFullCourseDetails = async (req, res) => {
       })
     }
 
-    // if (courseDetails.status === "Draft") {
-    //   return res.status(403).json({
-    //     success: false,
-    //     message: `Accessing a draft course is forbidden`,
-    //   });
-    // }
-
     let totalDurationInSeconds = 0
     courseDetails.courseContent.forEach((content) => {
       content.subSection.forEach((subSection) => {
@@ -538,91 +403,95 @@ exports.getInstructorCourses = async (req, res) => {
 }
 // Delete the Course
 exports.deleteCourse = async (req, res) => {
+  const session = await mongoose.startSession()
   try {
-    const { courseId } = req.body
+    let result
+    await session.withTransaction(async () => {
+      const { courseId } = req.body
 
-    // Find the course
-    const course = await Course.findById(courseId)
+      const course = await Course.findById(courseId).session(session)
 
-    if (!course) {
-      return res.status(404).json({
-        success: false,
-        message: "Course not found",
-      })
-    }
-
-    // Check if the user is the instructor of the course
-    if (course.instructor.toString() !== req.user.id) {
-      return res.status(403).json({
-        success: false,
-        message: "You are not authorized to perform this action",
-      })
-    }
-
-
-    // Unenroll students from the course and clean up progress references
-    const studentsEnrolled = course.studentsEnrolled || []
-
-    // Collect the progress IDs for this course before deleting them so we can
-    // pull them from each student's courseProgress array
-    const progressDocs = await CourseProgress.find({ courseId: courseId }).select("_id userId")
-
-    // Build a map of userId -> progressId for efficient per-student cleanup
-    const progressByUser = {}
-    for (const doc of progressDocs) {
-      if (doc.userId) {
-        progressByUser[doc.userId.toString()] = doc._id
+      if (!course) {
+        const err = new Error("Course not found")
+        err.status = 404
+        throw err
       }
-    }
 
-    for (const studentId of studentsEnrolled) {
-      const progressId = progressByUser[studentId.toString()]
-      await User.findByIdAndUpdate(studentId, {
-        $pull: {
-          courses: courseId,
-          // Only pull the specific progress reference if we found one
-          ...(progressId ? { courseProgress: progressId } : {}),
-        },
-      })
-    }
+      if (course.instructor.toString() !== req.user.id) {
+        const err = new Error("You are not authorized to perform this action")
+        err.status = 403
+        throw err
+      }
 
-    // Delete all CourseProgress documents for this course
-    await CourseProgress.deleteMany({ courseId: courseId })
+      const Quiz = require("../models/Quiz")
+      const quizExists = await Quiz.exists({ courseId }).session(session)
+      if (quizExists) {
+        const err = new Error("Cannot delete course: associated quizzes exist")
+        err.status = 409
+        throw err
+      }
 
-    // Delete all sections and their sub-sections
-    const courseSections = course.courseContent || []
+      await Course.updateOne({ _id: courseId }, { $inc: { quizLifecycleRevision: 1 } }, { session })
 
-    for (const sectionId of courseSections) {
-      // Find section
-      const section = await Section.findById(sectionId)
+      const studentsEnrolled = course.studentsEnrolled || []
+      const progressDocs = await CourseProgress.find({ courseId: courseId }).select("_id userId").session(session)
 
-      if (section) {
-        // Delete all sub-sections
-        const subSections = section.subSection || []
-
-        for (const subSectionId of subSections) {
-          await SubSection.findByIdAndDelete(subSectionId)
+      const progressByUser = {}
+      for (const doc of progressDocs) {
+        if (doc.userId) {
+          progressByUser[doc.userId.toString()] = doc._id
         }
-
-        // Delete section
-        await Section.findByIdAndDelete(sectionId)
       }
+
+      for (const studentId of studentsEnrolled) {
+        const progressId = progressByUser[studentId.toString()]
+        await User.findByIdAndUpdate(studentId, {
+          $pull: {
+            courses: courseId,
+            ...(progressId ? { courseProgress: progressId } : {}),
+          },
+        }, { session })
+      }
+
+      await CourseProgress.deleteMany({ courseId: courseId }).session(session)
+
+      const courseSections = course.courseContent || []
+
+      for (const sectionId of courseSections) {
+        const section = await Section.findById(sectionId).session(session)
+
+        if (section) {
+          const subSections = section.subSection || []
+
+          for (const subSectionId of subSections) {
+            await SubSection.findByIdAndDelete(subSectionId).session(session)
+          }
+
+          await Section.findByIdAndDelete(sectionId).session(session)
+        }
+      }
+
+      await Course.findByIdAndDelete(courseId).session(session)
+
+      result = {
+        success: true,
+        message: "Course deleted successfully",
+      }
+    })
+    return res.status(200).json(result)
+  } catch (error) {
+    if (error.status === 409) {
+      console.log("DELETE COURSE CONFLICT:", error.message)
+    } else {
+      console.error("DELETE COURSE ERROR:", error)
     }
 
-    // Delete the course
-    await Course.findByIdAndDelete(courseId)
-
-    return res.status(200).json({
-      success: true,
-      message: "Course deleted successfully",
-    })
-  } catch (error) {
-    console.error("DELETE COURSE ERROR:", error)
-
-    return res.status(500).json({
+    return res.status(error.status || 500).json({
       success: false,
-      message: "Server error",
+      message: error.message || "Server error",
       error: error.message,
     })
+  } finally {
+    session.endSession()
   }
 }

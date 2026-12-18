@@ -75,6 +75,11 @@ const courseSchema = new mongoose.Schema(
         ref: "User",
       },
     ],
+    quizLifecycleRevision: {
+      type: Number,
+      default: 1,
+      min: 1,
+    },
   },
   {
     timestamps: true,
