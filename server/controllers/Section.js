@@ -1,6 +1,6 @@
-const Section = require("../models/section")
+const Section = require("../models/Section")
 const Course = require("../models/Course")
-const SubSection = require("../models/SubSection")
+const SubSection = require("../models/Subsection")
 const mongoose = require("mongoose")
 
 // Create Section

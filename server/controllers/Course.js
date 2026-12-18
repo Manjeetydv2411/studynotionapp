@@ -1,6 +1,6 @@
 const Course = require("../models/Course")
 const Category = require("../models/Category")
-const Section = require("../models/section")
+const Section = require("../models/Section")
 const SubSection = require("../models/Subsection")
 const User = require("../models/User")
 const { uploadImageToCloudinary } = require("../utils/imageUploader")

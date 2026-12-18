@@ -14,7 +14,7 @@ const QuizAttempt = require("../models/QuizAttempt")
 const QuizAttemptCounter = require("../models/QuizAttemptCounter")
 const Course = require("../models/Course")
 const Section = require("../models/Section")
-const SubSection = require("../models/SubSection")
+const SubSection = require("../models/Subsection")
 const {
   isValidObjectId,
   validateAssociationFields,
