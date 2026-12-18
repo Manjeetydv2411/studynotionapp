@@ -1,13 +1,13 @@
 const Section = require("../models/section")
 const Course = require("../models/Course")
+const SubSection = require("../models/SubSection")
+const mongoose = require("mongoose")
 
 // Create Section
 exports.createSection = async (req, res) => {
   try {
-    // Get data from request
     const { sectionName, courseId } = req.body
 
-    // Data validation
     if (!sectionName || !courseId) {
       return res.status(400).json({
         success: false,
@@ -15,13 +15,10 @@ exports.createSection = async (req, res) => {
       })
     }
 
-    // Create section
     const newSection = await Section.create({
       sectionName,
     })
 
-    // Update course with section ObjectId
-    // Populate courseContent so frontend receives complete section objects
     const updateCourseDetails = await Course.findByIdAndUpdate(
       courseId,
       {
@@ -39,7 +36,6 @@ exports.createSection = async (req, res) => {
       })
       .exec()
 
-    // Return response
     return res.status(200).json({
       success: true,
       message: "Section created successfully",
@@ -57,10 +53,8 @@ exports.createSection = async (req, res) => {
 // Update Section
 exports.updateSection = async (req, res) => {
   try {
-    // Get data
     const { sectionName, sectionId } = req.body
 
-    // Data validation
     if (!sectionName || !sectionId) {
       return res.status(400).json({
         success: false,
@@ -68,14 +62,12 @@ exports.updateSection = async (req, res) => {
       })
     }
 
-    // Update section
     const section = await Section.findByIdAndUpdate(
       sectionId,
       { sectionName },
       { new: true }
     )
 
-    // Return response
     return res.status(200).json({
       success: true,
       message: "Section updated",
@@ -91,50 +83,78 @@ exports.updateSection = async (req, res) => {
 
 // Delete Section
 exports.deleteSection = async (req, res) => {
+  const session = await mongoose.startSession()
   try {
-    const { sectionId } = req.params
+    let result
+    await session.withTransaction(async () => {
+      const { sectionId } = req.body || req.params
 
-    // Find the section first
-    const section = await Section.findById(sectionId)
+      if (!sectionId) {
+        const err = new Error("Section ID is required")
+        err.status = 400
+        throw err
+      }
 
-    if (!section) {
-      return res.status(404).json({
-        success: false,
-        message: "Section not found",
-      })
-    }
+      const section = await Section.findById(sectionId).session(session)
 
-    // Delete the section
-    await Section.findByIdAndDelete(sectionId)
+      if (!section) {
+        const err = new Error("Section not found")
+        err.status = 404
+        throw err
+      }
 
-    // Remove section ID from Course.courseContent
-    const updatedCourse = await Course.findOneAndUpdate(
-      { courseContent: sectionId },
-      {
-        $pull: {
-          courseContent: sectionId,
+      // Check if any quiz references this section
+      const Quiz = require("../models/Quiz")
+      const quizExists = await Quiz.exists({ sectionId }).session(session)
+      if (quizExists) {
+        const err = new Error("Cannot delete section: associated quizzes exist")
+        err.status = 409
+        throw err
+      }
+
+      const course = await Course.findOne({ courseContent: sectionId }).session(session)
+      if (course) {
+        await Course.updateOne({ _id: course._id }, { $inc: { quizLifecycleRevision: 1 } }, { session })
+      }
+
+      const subSections = section.subSection || []
+      for (const subSectionId of subSections) {
+        await SubSection.findByIdAndDelete(subSectionId).session(session)
+      }
+
+      await Section.findByIdAndDelete(sectionId).session(session)
+
+      const updatedCourse = await Course.findOneAndUpdate(
+        { courseContent: sectionId },
+        {
+          $pull: {
+            courseContent: sectionId,
+          },
         },
-      },
-      { new: true }
-    )
-      .populate({
-        path: "courseContent",
-        populate: {
-          path: "subSection",
-        },
-      })
-      .exec()
+        { new: true, session }
+      )
+        .populate({
+          path: "courseContent",
+          populate: {
+            path: "subSection",
+          },
+        })
+        .exec()
 
-    return res.status(200).json({
-      success: true,
-      message: "Section deleted successfully",
-      updatedCourse,
+      result = {
+        success: true,
+        message: "Section deleted successfully",
+        updatedCourse,
+      }
     })
+    return res.status(200).json(result)
   } catch (error) {
-    return res.status(500).json({
+    return res.status(error.status || 500).json({
       success: false,
-      message: "Unable to delete section",
+      message: error.message || "Unable to delete section",
       error: error.message,
     })
+  } finally {
+    session.endSession()
   }
 }

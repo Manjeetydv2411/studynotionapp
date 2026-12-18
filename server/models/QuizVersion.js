@@ -133,6 +133,7 @@ function preventMutation() {
 }
 
 quizVersionSchema.pre(["updateOne", "updateMany", "findOneAndUpdate", "replaceOne", "findOneAndReplace", "deleteOne", "deleteMany", "findOneAndDelete"], preventMutation)
+quizVersionSchema.pre("deleteOne", { document: true, query: false }, preventMutation)
 
 quizVersionSchema.pre("save", function () {
   if (!this.isNew) {

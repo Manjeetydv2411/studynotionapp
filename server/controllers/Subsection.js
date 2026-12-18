@@ -107,6 +107,16 @@ exports.updateSubSection = async (req, res) => {
 exports.deleteSubSection = async (req, res) => {
   try {
     const { subSectionId, sectionId } = req.body
+
+    // Check if any quiz references this subsection
+    const Quiz = require("../models/Quiz")
+    const quizExists = await Quiz.exists({ subsectionId: subSectionId })
+    if (quizExists) {
+      return res.status(409).json({
+        success: false,
+        message: "Cannot delete lecture: associated quizzes exist",
+      })
+    }
     await Section.findByIdAndUpdate(
       { _id: sectionId },
       {

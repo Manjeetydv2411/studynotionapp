@@ -13,6 +13,7 @@ const paymentRoutes = require("./routes/Payment");
 const categoryRoutes = require("./routes/Category");
 const courseRoutes = require("./routes/Course");
 const contactUsRoute = require("./routes/Contact");
+const quizRoutes = require("./routes/quizRoutes");
 const database = require("./config/database");
 const cookieParser = require("cookie-parser");
 const cors = require("cors");
@@ -59,6 +60,7 @@ app.use("/api/v1/course", courseRoutes);
 app.use("/api/v1/category", categoryRoutes);
 app.use("/api/v1/payment", paymentRoutes);
 app.use("/api/v1/reach", contactUsRoute);
+app.use("/api/v1/quiz", quizRoutes);
 
 //default route
 

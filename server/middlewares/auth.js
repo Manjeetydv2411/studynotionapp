@@ -11,11 +11,6 @@ exports.auth = async (req, res, next) => {
     req.cookies.token ||
     req.body.token
 
-console.log("AUTH TOKEN SOURCE:", req.header("Authorization") ? "HEADER" : "OTHER")
-console.log("TOKEN EXISTS:", !!token)
-console.log("TOKEN PARTS:", token ? token.split(".").length : 0)
-console.log("VERIFY TOKEN LENGTH:", token ? token.length : 0)
-
         // If token is missing
         if (!token) {
             return res.status(401).json({
@@ -23,9 +18,6 @@ console.log("VERIFY TOKEN LENGTH:", token ? token.length : 0)
                 message: "token is missing",
             })
         }
-console.log("JWT SECRET LOADED:", !!process.env.JWT_SECRET)
-console.log("VERIFY JWT SECRET LOADED:", !!process.env.JWT_SECRET)
-console.log("VERIFY JWT SECRET LENGTH:", process.env.JWT_SECRET?.length)
         // Verify token
         try {
             const decode = await jwt.verify(
@@ -33,11 +25,10 @@ console.log("VERIFY JWT SECRET LENGTH:", process.env.JWT_SECRET?.length)
                 process.env.JWT_SECRET
             )
 
-            console.log(decode)
             req.user = decode
 
         }  catch (error) {
-    console.log("JWT VERIFY ERROR:", error.message)
+    console.error("JWT verification failed")
 
     return res.status(401).json({
         success: false,
@@ -59,8 +50,6 @@ console.log("VERIFY JWT SECRET LENGTH:", process.env.JWT_SECRET?.length)
 // isStudent
 exports.isStudent = async (req, res, next) => {
     try {
-        console.log("IS STUDENT CHECK:", req.user.accountType)
-
         if (req.user.accountType !== "student") {
             return res.status(401).json({
                 success: false,
@@ -71,7 +60,7 @@ exports.isStudent = async (req, res, next) => {
         next()
 
     } catch (error) {
-        console.log("IS STUDENT ERROR:", error)
+        console.error("Student role authorization failed")
 
         return res.status(401).json({
             success: false,
